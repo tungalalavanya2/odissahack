@@ -1,0 +1,7 @@
+@echo off
+title AbhiyogAI Local Preview
+cd /d "%~dp0"
+echo AbhiyogAI preview: http://127.0.0.1:8765/
+echo Keep this window open while using the preview.
+powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop'; $root=(Get-Location).Path; $server=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,8765); $server.Start(); try { while($true){ $client=$server.AcceptTcpClient(); try { $client.ReceiveTimeout=1500; $stream=$client.GetStream(); $reader=[IO.StreamReader]::new($stream,[Text.Encoding]::ASCII,$false,1024,$true); $line=$reader.ReadLine(); if($line -match '^GET (/[^ ?]*)'){ $route=$Matches[1] } else { $route='' }; $name=switch($route){ '/' {'index.html'} '/index.html' {'index.html'} '/sample-complaints.csv' {'sample-complaints.csv'} default {$null} }; if($name){ $data=[IO.File]::ReadAllBytes((Join-Path $root $name)); $status='200 OK'; $type=if($name -eq 'index.html'){'text/html; charset=utf-8'}else{'text/csv; charset=utf-8'} } else { $data=[byte[]]::new(0); $status='404 Not Found'; $type='text/plain' }; $head=[Text.Encoding]::ASCII.GetBytes(('HTTP/1.1 '+$status+[char]13+[char]10+'Content-Type: '+$type+[char]13+[char]10+'Content-Length: '+$data.Length+[char]13+[char]10+'Connection: close'+[char]13+[char]10+[char]13+[char]10)); $stream.Write($head,0,$head.Length); $stream.Write($data,0,$data.Length) } catch { } finally { $client.Close() } } } finally { $server.Stop() }"
+pause

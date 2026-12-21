@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AbhiyogAI | Grievance Workbench</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:#172b40;font:15px system-ui,sans-serif}header{background:#102a43;color:white;padding:22px 5%;display:flex;justify-content:space-between;align-items:center}h1,h2,h3,p{margin:0}h1{font-size:26px}header small{color:#b7d6e9}main{max-width:1350px;margin:auto;padding:24px 4%}button,input,select,textarea{font:inherit}button{cursor:pointer;background:#126b75;color:white;border:0;border-radius:7px;padding:10px 15px}button.secondary{background:#e4edf3;color:#193b50}button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #31a9ba} .metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:22px}.card,section{background:white;border:1px solid #d9e3eb;border-radius:12px;padding:18px}.metric b{display:block;font-size:30px;margin-top:5px}.muted,small{color:#52697c}.layout{display:grid;grid-template-columns: minmax(290px,1fr) minmax(340px,1.35fr);gap:18px;margin-top:18px}.bar{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.spread{justify-content:space-between}input,select,textarea{border:1px solid #b9cbd8;border-radius:7px;padding:9px;background:white;color:#172b40;max-width:100%}textarea{width:100%;resize:vertical}label{display:block;font-weight:600;margin:12px 0 5px}.ticket{display:block;width:100%;text-align:left;background:white;color:#172b40;border:1px solid #d9e3eb;margin-top:9px;padding:13px}.ticket.active{border:2px solid #126b75;background:#effafa}.tag{display:inline-block;padding:3px 8px;border-radius:20px;font-size:12px;font-weight:650;background:#e5edf4}.danger{background:#ffe2df;color:#9b2421}.warn{background:#fff0d2;color:#805000}.ok{background:#d9f1e8;color:#166348}.detail{margin-top:15px}.box{background:#f1f6fa;padding:13px;border-radius:8px;margin:12px 0;white-space:pre-wrap;overflow-wrap:anywhere}.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}.foot{margin:20px 0;color:#52697c;font-size:13px}#notice{color:#126b75;min-height:24px;margin-top:8px}dialog{width:min(560px,95%);border:1px solid #b9cbd8;border-radius:12px;padding:22px}dialog::backdrop{background:#102a4370} @media(max-width:760px){.layout,.pair{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,1fr)}header{gap:12px;flex-wrap:wrap}}
+</style></head><body>
+<header><div><h1>AbhiyogAI</h1><small>Consumer Grievance Intelligence · Odisha</small></div><button id="new">+ New complaint</button></header>
+<main><div class="metrics" id="metrics"></div><section><div class="bar spread"><div><h2>Officer workbench</h2><small>Local demonstration · masked complaint triage</small></div><div class="bar"><button class="secondary" id="export">Export CSV</button><button class="secondary" id="import">Import CSV</button><input type="file" id="file" accept=".csv,text/csv" hidden></div></div><div id="notice" role="status"></div></section>
+<div class="layout"><section><h3>Complaint queue</h3><div class="bar detail"><input id="search" placeholder="Search complaints" aria-label="Search complaints"><select id="filter" aria-label="Filter queue"><option value="all">All cases</option><option value="review">Needs review</option><option value="safety">Safety alerts</option><option value="routed">Routed</option><option value="duplicate">Duplicates</option></select></div><div id="queue"></div></section><section id="detail"><h3>Case details</h3><div id="case"></div></section></div>
+<p class="foot">Prototype · Rule-based scoring and similarity matching. Confidence is a heuristic score, not a calibrated probability. Safety alerts require human action. Data stays in this browser’s local storage. Do not enter personal information.</p></main>
+<dialog id="modal"><form id="form"><div class="bar spread"><h2>New complaint</h2><button type="button" class="secondary" id="close">Close</button></div><label for="body">Masked complaint text</label><textarea id="body" rows="5" required maxlength="4000" placeholder="Describe the issue in Odia, English or mixed script"></textarea><label for="channel">Channel</label><select id="channel"><option>Web</option><option>Call centre</option><option>WhatsApp</option><option>Walk-in</option><option>App</option></select><label for="division">Division</label><select id="division"><option>Central</option><option>North</option><option>South</option></select><p class="foot">Remove names, phone numbers and account identifiers before submitting.</p><button>Score complaint</button></form></dialog>
+<script>
+const $=id=>document.getElementById(id);
+const categories=['Safety hazard','Outage','Billing','Meter','Connection','Other'];
+const offices={'Safety hazard':'Control room','Outage':'Section operations','Billing':'Billing office','Meter':'Metering office','Connection':'New connections','Other':'Grievance desk'};
+const terms={ 'Safety hazard':['live wire','fallen wire','electrocution','sparking','electric shock','fire','ଖୋଲା ତାର','ତାର ଛିଣ୍ଡି','କରେଣ୍ଟ ମାର','ନିଆଁ','ଚିଙ୍ଗାରି','wire down'],Outage:['power cut','no power','outage','blackout','ବିଦ୍ୟୁତ ନାହିଁ','ବିଜୁଳି ନାହିଁ','ଲାଇନ ନାହିଁ','power failure'],Billing:['bill','billing','payment','ଖିଲାପ ବିଲ','ବିଲ','ଦେୟ'],Meter:['meter','ମିଟର','reading'],Connection:['new connection','new supply','ନୂଆ ସଂଯୋଗ','connection']};
+const norm=s=>s.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{M}\p{N}\s]/gu,' ').replace(/\s+/g,' ').trim();
+const words=s=>new Set(norm(s).split(' ').filter(Boolean));
+const tokenCache=new WeakMap();
+function ticketWords(ticket){
+ let cached=tokenCache.get(ticket);
+ if(!cached||cached.text!==ticket.text){cached={text:ticket.text,words:words(ticket.text)};tokenCache.set(ticket,cached)}
+ return cached.words
+}
+function similarity(x,y){
+ if(x.size>y.size)[x,y]=[y,x];
+ let n=0;for(const word of x)if(y.has(word))n++;
+ return n/Math.max(1,x.size+y.size-n)
+}
+function score(text){let s=norm(text), hits=Object.entries(terms).map(([category,list])=>({category,matched:list.filter(t=>s.includes(norm(t)))})).sort((a,b)=>b.matched.length-a.matched.length);let safety=hits.find(h=>h.category==='Safety hazard');let top=safety.matched.length?safety:hits[0];let category=top.matched.length?top.category:'Other';let confidence=category==='Other'?40:Math.min(96,75+top.matched.length*7);let script=/[\u0B00-\u0B7F]/.test(text)?(/[a-zA-Z]/.test(text)?'Mixed':'Odia'):'English';return {category,confidence,script,urgency:category==='Safety hazard'?'Critical':category==='Outage'?'High':'Normal',reason:top.matched.length?'Matched terms: '+top.matched.join(', '):'No recognized terms. Officer review required.',safety:category==='Safety hazard',office:offices[category]}}
+function create(text,channel,division){let s=score(text);return {id:'GR-'+Date.now().toString(36).toUpperCase()+Math.random().toString(36).slice(2,5).toUpperCase(),text,channel,division,...s,status:s.safety||s.confidence<80?'review':'routed',date:new Date().toISOString(),duplicateOf:null}}
+const samples=[['Fallen wire near the village road, sparking near houses','Web','North'],['Power cut since morning, no power in the village','Call centre','South'],['My electricity bill is unusually high','App','Central'],['ବିଜୁଳି ନାହିଁ ସକାଳୁ','WhatsApp','North'],['Meter reading is incorrect on my meter','Web','Central'],['New connection application pending','Walk-in','South'],['Fallen wire near the village road, sparking near houses','Call centre','North']];
+function addDuplicate(ticket,list){
+ const target=ticketWords(ticket);let best=null,bestScore=0;
+ for(const candidate of list){
+  if(candidate.division!==ticket.division||candidate.status==='duplicate')continue;
+  const score=similarity(target,ticketWords(candidate));
+  if(score>bestScore){best=candidate;bestScore=score}
+  if(bestScore===1)break
+ }
+ if(best&&bestScore>=0.75){ticket.duplicateOf=best.id;ticket.status='review'}
+}let tickets;try{tickets=JSON.parse(localStorage.getItem('abhiyog-v1'))}catch(e){}if(!Array.isArray(tickets)){tickets=[];for(let [t,c,d] of samples){let x=create(t,c,d);addDuplicate(x,tickets);tickets.push(x)}}
+let selected=tickets[0]?.id;
+function save(){try{localStorage.setItem('abhiyog-v1',JSON.stringify(tickets))}catch(e){notice('Browser storage unavailable. Export your cases before closing.')}}
+function notice(s){$('notice').textContent=s}
+function el(tag,txt,cls){let e=document.createElement(tag);if(txt!==undefined)e.textContent=txt;if(cls)e.className=cls;return e}
+function tag(txt,cls){return el('span',txt,'tag '+(cls||''))}
+function state(t){return t.status==='duplicate'?'Duplicate':t.status==='routed'?'Routed':'Needs review'}
+const searchCache=new WeakMap();
+function searchable(ticket){
+ const raw=ticket.id+' '+ticket.text+' '+ticket.category;
+ let cached=searchCache.get(ticket);
+ if(!cached||cached.raw!==raw){cached={raw,value:norm(raw)};searchCache.set(ticket,cached)}
+ return cached.value
+}
+function renderMetrics(){
+ let total=0,safety=0,review=0,routed=0;
+ for(const t of tickets){total++;if(t.safety&&t.status!=='duplicate')safety++;if(t.status==='review')review++;if(t.status==='routed')routed++}
+ const fragment=document.createDocumentFragment();
+ for(const [label,n] of [['Total complaints',total],['Safety alerts',safety],['Needs review',review],['Routed',routed]]){
+  const card=el('div',undefined,'card metric');card.append(el('span',label,'muted'),el('b',n));fragment.append(card)
+ }
+ $('metrics').replaceChildren(fragment)
+}
+function renderQueue(){
+ const fragment=document.createDocumentFragment(),f=$('filter').value,s=norm($('search').value);
+ let count=0;
+ for(const t of tickets){
+  if(f!=='all'&&(f==='safety'?!t.safety:t.status!==f))continue;
+  if(s&&!searchable(t).includes(s))continue;
+  count++;
+  const b=el('button',undefined,'ticket'+(selected===t.id?' active':''));
+  const line=el('div',undefined,'bar spread');
+  line.append(el('small',t.id),tag(t.safety?'Safety alert':state(t),t.safety?'danger':t.status==='routed'?'ok':'warn'));
+  b.append(line,el('strong',t.category),el('p',t.text.length>100?t.text.slice(0,100)+'…':t.text),el('small',t.division+' · '+t.script));
+  b.onclick=()=>{if(selected!==t.id){selected=t.id;renderQueue();detail()}};
+  fragment.append(b)
+ }
+ if(!count)fragment.append(el('p','No matching complaints.','foot'));
+ $('queue').replaceChildren(fragment)
+}
+function render(){renderMetrics();renderQueue();detail()}function detail(){let c=$('case');c.replaceChildren();let t=tickets.find(x=>x.id===selected);if(!t){c.append(el('p','Select a complaint.'));return}let top=el('div',undefined,'bar spread detail');top.append(el('strong',t.id),tag(state(t),t.status==='routed'?'ok':'warn'));c.append(top);if(t.safety)c.append(el('div','Safety alert · Control room attention required. Verify and act immediately.','box danger'));c.append(el('label','Complaint'),el('div',t.text,'box'));let grid=el('div',undefined,'pair');for(let [k,v] of [['Category',t.category],['Urgency',t.urgency||'Normal'],['Suggested office',t.office],['Score',t.confidence+' / 100'],['Language',t.script],['Division',t.division],['Channel',t.channel]]){let p=el('div',undefined,'box');p.append(el('small',k),el('p',v));grid.append(p)}c.append(grid,el('label','Decision reason'),el('div',t.reason,'box'));if(t.duplicateOf)c.append(el('p','Possible duplicate of '+t.duplicateOf,'box warn'));
+let lab=el('label','Officer decision');c.append(lab);let sel=el('select');sel.setAttribute('aria-label','Final category');for(let cat of categories){let o=el('option',cat);o.value=cat;sel.append(o)}sel.value=t.finalCategory||t.category;c.append(sel);let office=el('select');office.setAttribute('aria-label','Final office');for(let o of [...new Set([...Object.values(offices),...['Grievance desk']])])office.append(el('option',o));office.value=t.finalOffice||offices[sel.value];sel.onchange=()=>office.value=offices[sel.value];c.append(office);let note=el('textarea');note.placeholder='Officer note (optional)';note.value=t.note||'';note.rows=2;c.append(note);let actions=el('div',undefined,'bar detail');let accept=el('button','Confirm routing');accept.onclick=()=>{t.finalCategory=sel.value;t.finalOffice=office.value;t.note=note.value;t.status='routed';t.history=[...(t.history||[]),{action:'Officer confirmed routing',date:new Date().toISOString()}];save();render();notice('Routing decision saved.')};actions.append(accept);if(t.duplicateOf&&t.status!=='duplicate'){let dup=el('button','Confirm duplicate','secondary');dup.onclick=()=>{t.status='duplicate';t.note=note.value;save();render();notice('Duplicate linked.')};actions.append(dup)}c.append(actions);if(t.finalOffice)c.append(el('div','Confirmed office: '+t.finalOffice,'box ok'))}
+$('new').onclick=()=>$('modal').showModal();$('close').onclick=()=>$('modal').close();$('form').onsubmit=e=>{e.preventDefault();let text=$('body').value.trim();if(!text)return;let t=create(text,$('channel').value,$('division').value);addDuplicate(t,tickets);tickets.unshift(t);selected=t.id;$('modal').close();$('form').reset();$('filter').value='all';$('search').value='';save();render();notice('Complaint scored and added to queue.')};$('filter').onchange=renderQueue;let searchFrame=0;$('search').oninput=()=>{cancelAnimationFrame(searchFrame);searchFrame=requestAnimationFrame(renderQueue)};
+function csvCell(v){let s=String(v??'');if(/^[\s]*[=+\-@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'}
+$('export').onclick=()=>{let keys=['id','text','channel','division','script','category','urgency','confidence','safety','office','status','duplicateOf','finalCategory','finalOffice','note','date'];let data=[keys.join(','),...tickets.map(t=>keys.map(k=>csvCell(t[k])).join(','))].join('\r\n');let url=URL.createObjectURL(new Blob(['\ufeff'+data],{type:'text/csv;charset=utf-8'}));let a=el('a');a.href=url;a.download='abhiyog-cases.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+function parseCSV(s){let rows=[],row=[],field='',quote=false;for(let i=0;i<s.length;i++){let c=s[i];if(c==='"'){if(quote&&s[i+1]==='"'){field+='"';i++}else quote=!quote}else if(c===','&&!quote){row.push(field);field=''}else if((c==='\n'||c==='\r')&&!quote){if(c==='\r'&&s[i+1]==='\n')i++;row.push(field);if(row.some(Boolean))rows.push(row);row=[];field=''}else field+=c}if(quote)throw Error('Unclosed quoted field');row.push(field);if(row.some(Boolean))rows.push(row);return rows}
+$('import').onclick=()=>$('file').click();$('file').onchange=async()=>{try{let rows=parseCSV((await $('file').files[0].text()).replace(/^\ufeff/,''));let h=rows.shift()?.map(x=>x.trim().toLowerCase())||[];let i=h.indexOf('text');if(i<0)throw Error('CSV must include a text column');let count=0;for(let r of rows){let text=(r[i]||'').trim().slice(0,4000);if(!text)continue;let t=create(text,r[h.indexOf('channel')]||'Web',r[h.indexOf('division')]||'Central');addDuplicate(t,tickets);tickets.unshift(t);selected=t.id;count++}save();render();notice(count+' complaints imported and scored.')}catch(e){notice('Import failed: '+e.message)}finally{$('file').value=''}};
+save();render();
+</script></body></html>
